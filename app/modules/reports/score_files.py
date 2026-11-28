@@ -12,7 +12,8 @@ Alur satu unduhan:
    NO_VISIBLE_CASES, bukan berkas kosong tanpa catatan versi (review PR #152 B1).
 3. Berkas yang diserahkan disimpan selamanya lewat port ScoreFileStore (AC7). Isi yang sama
    untuk sesi yang sama hanya disimpan sekali; isi yang berubah (misalnya setelah dinilai
-   ulang) menjadi berkas baru, berkas lama tetap ada.
+   ulang) menjadi berkas baru, berkas lama tetap ada. Berkas Indonesia dan Inggris isinya
+   berbeda, jadi tersimpan sebagai dua berkas dengan bahasa di namanya (PBI-26, SCRUM-355).
 
 Modul ini murni: hanya mengenal port ScoreSource dan ScoreFileStore, tanpa database dan
 tanpa HTTP. Jawaban asli tidak pernah dibaca di sini; retensinya dijaga trigger attempts.
@@ -35,6 +36,7 @@ from app.modules.reports.comparison_rules import (
     CaseRef,
     eligibility_problems,
 )
+from app.modules.reports.models import ReportLanguage
 from app.modules.reports.report_scoring import GradedCase
 from app.modules.reports.score_csv import ScoreCsvRow, ScoreCsvSession, render_score_csv
 from app.modules.reports.session_record import SessionRecord
@@ -113,9 +115,13 @@ class ScoreFileStore(Protocol):
         ...
 
 
-def score_file_name(session_id: uuid.UUID) -> str:
-    """Satu sesi satu berkas; nama yang sama dengan yang dipakai halaman sesi."""
-    return f"skor-{session_id}.csv"
+def score_file_name(session_id: uuid.UUID, language: ReportLanguage) -> str:
+    """Satu berkas per sesi per bahasa; bahasanya tercatat di nama (PBI-26, SCRUM-355 J2).
+
+    Hanya id sesi dan kode bahasa, tanpa teks pengguna, karena nama ini masuk header
+    Content-Disposition.
+    """
+    return f"skor-{session_id}-{language.value}.csv"
 
 
 def download_problems(data: SessionScoreData) -> tuple[str, ...]:
@@ -202,7 +208,9 @@ class SessionScoreFileService:
         self._source = source
         self._store = store
 
-    def download(self, session_id: uuid.UUID, *, user_id: uuid.UUID, role: Role) -> ScoreFile:
+    def download(
+        self, session_id: uuid.UUID, *, user_id: uuid.UUID, role: Role, language: ReportLanguage
+    ) -> ScoreFile:
         """Berkas skor satu sesi untuk pengguna ini, setelah disimpan (AC5 sampai AC7)."""
         data = self._source.read(session_id)
         if data is None:
@@ -216,10 +224,10 @@ class SessionScoreFileService:
         if not baris:
             raise _tolak((NO_VISIBLE_CASES,))
 
-        isi = render_score_csv(_catatan_sesi(data), baris)
+        isi = render_score_csv(_catatan_sesi(data), baris, language)
         berkas = ScoreFile(
             session_id=session_id,
-            file_name=score_file_name(session_id),
+            file_name=score_file_name(session_id, language),
             content=isi,
             sha256=hashlib.sha256(isi).hexdigest(),
         )
