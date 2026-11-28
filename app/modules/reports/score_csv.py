@@ -9,6 +9,11 @@ Kasus yang tidak punya skor (misalnya gagal teknis) tetap tertulis dengan status
 "tidak dinilai" dan skor kosong; versi yang tidak diketahui tertulis "tidak tercatat",
 supaya sel kosong tidak disalahartikan di laporan luar (review PR #152).
 
+Berkas tersedia dalam bahasa Indonesia dan Inggris (PBI-26 AC6, SCRUM-355). Label header dan
+nilai sistem disimpan per bahasa di CSV_LABELS; isi tulisan pengguna (kode kasus, nama
+produk, versi) ditulis apa adanya (AC3). Angka versi Indonesia memakai koma desimal (AC5,
+keputusan PO 28 Nov): modul csv mengutip sel itu sendiri karena berisi pemisah.
+
 Modul ini murni: hanya menyusun byte CSV dari data yang sudah disaring pemanggil.
 Kelayakan sesi, isi per peran, dan penyimpanan berkas ada di score_files.
 """
@@ -19,7 +24,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
-from app.modules.reports.models import MeasurementKind
+from app.modules.reports.models import MeasurementKind, ReportLanguage
 
 _CENT = Decimal("0.01")
 
@@ -31,23 +36,67 @@ _AWAL_FORMULA = ("=", "+", "-", "@")
 _AWAL_KONTROL = ("\t", "\r", "\n")
 _SPASI_DEPAN = " \t\r\n"
 
-TIDAK_TERCATAT = "tidak tercatat"
-_DINILAI = "dinilai"
-_TIDAK_DINILAI = "tidak dinilai"
 
-HEADER = [
-    "Kasus",
-    "Versi Kasus",
-    "Produk",
-    "Jenis Pengukuran",
-    "Status Penilaian",
-    "Skor Deterministik",
-    "Skor LLM",
-    "Versi Rubrik",
-    "Versi Model Produk",
-    "Model Penilai",
-    "Uji Coba",
-]
+@dataclass(frozen=True)
+class CsvLabels:
+    """Teks sistem satu bahasa. header urutannya sama dengan sel tiap baris."""
+
+    header: tuple[str, ...]
+    graded: str
+    not_graded: str
+    yes: str
+    no: str
+    not_recorded: str
+    kinds: dict[MeasurementKind, str]
+    decimal_separator: str
+
+
+CSV_LABELS: dict[ReportLanguage, CsvLabels] = {
+    ReportLanguage.ID: CsvLabels(
+        header=(
+            "Kasus",
+            "Versi Kasus",
+            "Produk",
+            "Jenis Pengukuran",
+            "Status Penilaian",
+            "Skor Deterministik",
+            "Skor LLM",
+            "Versi Rubrik",
+            "Versi Model Produk",
+            "Model Penilai",
+            "Uji Coba",
+        ),
+        graded="dinilai",
+        not_graded="tidak dinilai",
+        yes="ya",
+        no="tidak",
+        not_recorded="tidak tercatat",
+        kinds={MeasurementKind.AUTOMATIC: "Otomatis", MeasurementKind.MANUAL: "Manual"},
+        decimal_separator=",",
+    ),
+    ReportLanguage.EN: CsvLabels(
+        header=(
+            "Case",
+            "Case Version",
+            "Product",
+            "Measurement Type",
+            "Grading Status",
+            "Deterministic Score",
+            "LLM Score",
+            "Rubric Version",
+            "Product Model Version",
+            "Judge Model",
+            "Trial",
+        ),
+        graded="graded",
+        not_graded="not graded",
+        yes="yes",
+        no="no",
+        not_recorded="not recorded",
+        kinds={MeasurementKind.AUTOMATIC: "Automatic", MeasurementKind.MANUAL: "Manual"},
+        decimal_separator=".",
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -84,40 +133,42 @@ def neutralize_cell(value: str) -> str:
     return "'" + value if berbahaya else value
 
 
-def _atau_tidak_tercatat(value: str) -> str:
-    return value or TIDAK_TERCATAT
-
-
-def _skor(value: Decimal | None) -> str:
+def _skor(value: Decimal | None, label: CsvLabels) -> str:
     """Dua desimal, dibulatkan setengah ke atas seperti tampilan skor lainnya."""
     if value is None:
         return ""
-    return str(value.quantize(_CENT, rounding=ROUND_HALF_UP))
+    return str(value.quantize(_CENT, rounding=ROUND_HALF_UP)).replace(".", label.decimal_separator)
 
 
-def _sel(row: ScoreCsvRow, session: ScoreCsvSession) -> list[str]:
-    """Satu baris berkas, urutannya sama dengan HEADER, setiap sel sudah dinetralkan."""
+def _sel(row: ScoreCsvRow, session: ScoreCsvSession, label: CsvLabels) -> list[str]:
+    """Satu baris berkas, urutannya sama dengan header, setiap sel sudah dinetralkan.
+
+    Label sistem tidak dinetralkan di sini; tes menjaga tidak ada yang mirip formula.
+    """
     nilai = [
         row.case_code,
-        _atau_tidak_tercatat(row.case_version),
+        row.case_version or label.not_recorded,
         session.product_name,
-        MeasurementKind(session.measurement_kind).value,
-        _DINILAI if row.graded else _TIDAK_DINILAI,
-        _skor(row.det_score),
-        _skor(row.llm_score),
-        _atau_tidak_tercatat(session.rubric_version),
-        _atau_tidak_tercatat(session.product_model_version),
-        _atau_tidak_tercatat(session.judge_model_version),
-        "ya" if session.trial else "tidak",
+        label.kinds[MeasurementKind(session.measurement_kind)],
+        label.graded if row.graded else label.not_graded,
+        _skor(row.det_score, label),
+        _skor(row.llm_score, label),
+        session.rubric_version or label.not_recorded,
+        session.product_model_version or label.not_recorded,
+        session.judge_model_version or label.not_recorded,
+        label.yes if session.trial else label.no,
     ]
     return [neutralize_cell(sel) for sel in nilai]
 
 
-def render_score_csv(session: ScoreCsvSession, rows: Sequence[ScoreCsvRow]) -> bytes:
+def render_score_csv(
+    session: ScoreCsvSession, rows: Sequence[ScoreCsvRow], language: ReportLanguage
+) -> bytes:
     """Byte berkas CSV: header lalu satu baris per kasus, UTF-8 dengan BOM untuk Excel."""
     buffer = io.StringIO()
     penulis = csv.writer(buffer)
-    penulis.writerow(HEADER)
+    label = CSV_LABELS[language]
+    penulis.writerow(label.header)
     for row in rows:
-        penulis.writerow(_sel(row, session))
+        penulis.writerow(_sel(row, session, label))
     return buffer.getvalue().encode("utf-8-sig")
