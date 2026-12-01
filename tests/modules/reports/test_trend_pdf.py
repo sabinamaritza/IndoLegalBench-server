@@ -58,6 +58,7 @@ def _titik(bulan: int, nilai: str | None = "0.83", tahun: int = 2026, **ubah) ->
         "breaks": [],
         "markers": [],
         "case_count": 2,
+        "connected": True,
     }
     isi.update(ubah)
     return TrendPointRead(**isi)
@@ -475,6 +476,57 @@ class TestBreaksMarkersWarnings:
 
         # Assert
         assert teks in isi
+
+    @pytest.mark.parametrize(
+        ("kode", "bahasa", "teks"),
+        [
+            (
+                "RUBRIC_VERSION_BREAK",
+                ReportLanguage.ID,
+                b"Versi rubrik berbeda, jadi garis ke bulan yang berubah tidak digambar.",
+            ),
+            (
+                "JUDGE_MODEL_BREAK",
+                ReportLanguage.ID,
+                b"Model penilai berbeda, jadi garis ke bulan yang berubah tidak digambar.",
+            ),
+            (
+                "SUITE_VERSION_BREAK",
+                ReportLanguage.ID,
+                b"Suite atau versi kasus berbeda, jadi garis ke bulan yang berubah tidak digambar.",
+            ),
+            (
+                "RUBRIC_VERSION_BREAK",
+                ReportLanguage.EN,
+                b"Rubric version differs, so the line to the changed month is not drawn.",
+            ),
+            (
+                "JUDGE_MODEL_BREAK",
+                ReportLanguage.EN,
+                b"Judge model differs, so the line to the changed month is not drawn.",
+            ),
+            (
+                "SUITE_VERSION_BREAK",
+                ReportLanguage.EN,
+                b"Suite or case version differs, so the line to the changed month is not drawn.",
+            ),
+        ],
+    )
+    def test_peringatan_alasan_putus_dev_tercetak_dengan_teks_yang_jelas(self, kode, bahasa, teks):
+        """Edge: tren dev tidak disambung karena versi berbeda, alasannya tertulis (AC13)."""
+        # Arrange
+        tren = _tren(
+            score_scope=ScoreScope.DEV,
+            points=[_titik(10), _titik(11, "0.61", breaks=[RUBRIC_VERSION], connected=False)],
+            warnings=[kode],
+        )
+
+        # Act
+        isi = _pdf(tren, language=bahasa)
+
+        # Assert
+        assert teks in isi
+        assert kode.encode() not in isi
 
     def test_tanpa_peringatan_tidak_ada_teks_peringatan(self):
         """Negatif: tren normal tidak diberi peringatan palsu."""
