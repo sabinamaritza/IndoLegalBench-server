@@ -1,9 +1,12 @@
-# Rahasia, jangan pernah di-commit
+# Secrets, never commit these
 .env
 .env.*
 !.env.example
 *.pem
 *.key
+
+# TODO(SCRUM-89): local SQLite stub; drop when Alembic uses Postgres
+*.db
 
 # Python
 __pycache__/
@@ -13,13 +16,14 @@ __pycache__/
 venv/
 env/
 
-# Test dan coverage
+# Tests and coverage
 .pytest_cache/
 .coverage
 coverage.xml
 htmlcov/
 
 # Tooling
+.scannerwork/
 .ruff_cache/
 .mypy_cache/
 
